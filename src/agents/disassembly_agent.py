@@ -5,6 +5,7 @@ Date: October 25, 2025
 This module provides specialized disassembly capabilities using capstone.
 """
 
+import json
 from typing import List, Dict, Optional, Tuple
 import capstone
 from utils.binary_utils import BinaryAnalyzer
@@ -503,16 +504,18 @@ class DisassemblyAgent:
         
         start_time = time.time()
         
-        for instr in instructions:
+        # Optimization: Replaced N+1 single queries with a batched execute_values_query
+        # Expected performance impact: Substantially faster batched cache insertion
+        # (reduces database round-trips from O(n) to O(1) for large instruction arrays).
+        if instructions:
             query = """
                 INSERT INTO raverse.disassembly_cache
                 (binary_id, address, instruction, opcode, operands, disassembly_text, metadata)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
+                VALUES %s
                 ON CONFLICT (binary_id, address) DO NOTHING
             """
             
-            self.db.execute_query(
-                query,
+            argslist = [
                 (
                     binary_id,
                     instr["address"],
@@ -520,9 +523,12 @@ class DisassemblyAgent:
                     instr["mnemonic"],
                     instr["op_str"],
                     instr["full"],
-                    {"bytes": instr["bytes"], "size": instr["size"]}
+                    json.dumps({"bytes": instr["bytes"], "size": instr["size"]})
                 )
-            )
+                for instr in instructions
+            ]
+
+            self.db.execute_values_query(query, argslist, template="(%s, %s, %s, %s, %s, %s, %s::jsonb)", fetch=False)
         
         duration = time.time() - start_time
         metrics_collector.record_database_query('cache_disassembly', duration)

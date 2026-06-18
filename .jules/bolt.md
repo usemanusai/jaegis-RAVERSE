@@ -4,3 +4,6 @@
 ## 2025-10-25 - N+1 Query in Vector Embeddings Insert
 **Learning:** Inserting multiple embeddings via a loop with individual INSERT RETURNING statements caused an N+1 query problem, slowing down batch processing.
 **Action:** Use `psycopg2.extras.execute_values` to send a single multi-row INSERT statement for batched database operations.
+## 2025-10-25 - Fix jsonb casting when batch-inserting with execute_values
+**Learning:** When using `execute_values` to batch insert dictionaries into `jsonb` columns, PostgreSQL might throw type-casting errors if the data is just sent as `json.dumps(dict)` strings unless explicitly cast in the query.
+**Action:** Use the `template` parameter of `execute_values` or `execute_values_query` to explicitly cast the column placeholder (e.g. `template="(... %s::jsonb)"`).
