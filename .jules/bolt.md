@@ -4,3 +4,7 @@
 ## 2025-10-25 - N+1 Query in Vector Embeddings Insert
 **Learning:** Inserting multiple embeddings via a loop with individual INSERT RETURNING statements caused an N+1 query problem, slowing down batch processing.
 **Action:** Use `psycopg2.extras.execute_values` to send a single multi-row INSERT statement for batched database operations.
+
+## 2025-10-25 - N+1 Query in Disassembly Cache Insertion
+**Learning:** Inserting multiple disassembly instructions using a loop calling `execute_query` one by one creates an N+1 query problem that slows down database insertions.
+**Action:** Use `DatabaseManager.execute_values_query` (wrapping `psycopg2.extras.execute_values`) instead to send a single multi-row `INSERT` statement for batched database operations. Remember to use `json.dumps()` and explicit casting (`%s::jsonb`) when using the `template` parameter for JSONB fields to avoid type adapter errors.
