@@ -5,10 +5,11 @@ Date: October 25, 2025
 This module provides specialized disassembly capabilities using capstone.
 """
 
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional
 import capstone
 from utils.binary_utils import BinaryAnalyzer
 from utils.database import DatabaseManager
+import json
 from utils.metrics import metrics_collector
 import time
 
@@ -95,7 +96,6 @@ class DisassemblyAgent:
             Function disassembly with metadata
         """
         instructions = []
-        current_address = start_address
         offset = self.analyzer.va_to_offset(start_address)
         
         # Read larger chunk for function
@@ -503,26 +503,40 @@ class DisassemblyAgent:
         
         start_time = time.time()
         
-        for instr in instructions:
-            query = """
-                INSERT INTO raverse.disassembly_cache
-                (binary_id, address, instruction, opcode, operands, disassembly_text, metadata)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (binary_id, address) DO NOTHING
-            """
-            
-            self.db.execute_query(
-                query,
-                (
-                    binary_id,
-                    instr["address"],
-                    instr["full"],
-                    instr["mnemonic"],
-                    instr["op_str"],
-                    instr["full"],
-                    {"bytes": instr["bytes"], "size": instr["size"]}
-                )
+        query = """
+            INSERT INTO raverse.disassembly_cache
+            (binary_id, address, instruction, opcode, operands, disassembly_text, metadata)
+            VALUES %s
+            ON CONFLICT (binary_id, address) DO NOTHING
+        """
+
+        # Performance optimization: Replace N+1 query loops with a single batch insert
+        # using execute_values_query. Expected performance impact: Significant reduction
+        # in database roundtrips when caching a large number of instructions at once.
+        argslist = [
+            (
+                binary_id,
+                instr["address"],
+                instr["full"],
+                instr["mnemonic"],
+                instr["op_str"],
+                instr["full"],
+                json.dumps({"bytes": instr["bytes"], "size": instr["size"]})
             )
+            for instr in instructions
+        ]
+
+        if hasattr(self.db, 'execute_values_query'):
+            self.db.execute_values_query(
+                query,
+                argslist,
+                template="(%s, %s, %s, %s, %s, %s, %s::jsonb)"
+            )
+        else:
+            # Fallback for mocked DBs or tests that might not have execute_values_query yet
+            fallback_query = query.replace("VALUES %s", "VALUES (%s, %s, %s, %s, %s, %s, %s)")
+            for args in argslist:
+                self.db.execute_query(fallback_query, args)
         
         duration = time.time() - start_time
         metrics_collector.record_database_query('cache_disassembly', duration)
