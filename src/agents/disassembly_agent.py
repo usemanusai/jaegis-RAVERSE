@@ -5,6 +5,7 @@ Date: October 25, 2025
 This module provides specialized disassembly capabilities using capstone.
 """
 
+import json
 from typing import List, Dict, Optional, Tuple
 import capstone
 from utils.binary_utils import BinaryAnalyzer
@@ -503,25 +504,30 @@ class DisassemblyAgent:
         
         start_time = time.time()
         
+        query = """
+            INSERT INTO raverse.disassembly_cache
+            (binary_id, address, instruction, opcode, operands, disassembly_text, metadata)
+            VALUES %s
+            ON CONFLICT (binary_id, address) DO NOTHING
+        """
+
+        argslist = []
         for instr in instructions:
-            query = """
-                INSERT INTO raverse.disassembly_cache
-                (binary_id, address, instruction, opcode, operands, disassembly_text, metadata)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (binary_id, address) DO NOTHING
-            """
+            argslist.append((
+                binary_id,
+                instr["address"],
+                instr["full"],
+                instr["mnemonic"],
+                instr["op_str"],
+                instr["full"],
+                json.dumps({"bytes": instr["bytes"], "size": instr["size"]})
+            ))
             
-            self.db.execute_query(
+        if argslist:
+            self.db.execute_values_query(
                 query,
-                (
-                    binary_id,
-                    instr["address"],
-                    instr["full"],
-                    instr["mnemonic"],
-                    instr["op_str"],
-                    instr["full"],
-                    {"bytes": instr["bytes"], "size": instr["size"]}
-                )
+                argslist,
+                template="(%s, %s, %s, %s, %s, %s, %s::jsonb)"
             )
         
         duration = time.time() - start_time
