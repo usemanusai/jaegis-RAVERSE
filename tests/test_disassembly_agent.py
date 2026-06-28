@@ -337,3 +337,23 @@ class TestGetDisassemblyText:
         text = agent.get_disassembly_text([])
 
         assert isinstance(text, str)
+
+class TestCacheDisassembly:
+    """Test cache_disassembly method."""
+
+    def test_cache_disassembly(self, mock_binary_analyzer):
+        """Test cache disassembly with mocked database."""
+        mock_db = Mock()
+        agent = DisassemblyAgent(mock_binary_analyzer, db_manager=mock_db)
+
+        instructions = [
+            {'address': '0x401000', 'mnemonic': 'nop', 'op_str': '', 'full': 'nop', 'bytes': '90', 'size': 1},
+            {'address': '0x401001', 'mnemonic': 'ret', 'op_str': '', 'full': 'ret', 'bytes': 'c3', 'size': 1}
+        ]
+
+        agent.cache_disassembly(1, instructions)
+
+        mock_db.execute_values_query.assert_called_once()
+        args, kwargs = mock_db.execute_values_query.call_args
+        assert len(args[1]) == 2 # 2 instructions
+        assert args[1][0][6] == '{"bytes": "90", "size": 1}'
