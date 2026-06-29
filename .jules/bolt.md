@@ -4,3 +4,6 @@
 ## 2025-10-25 - N+1 Query in Vector Embeddings Insert
 **Learning:** Inserting multiple embeddings via a loop with individual INSERT RETURNING statements caused an N+1 query problem, slowing down batch processing.
 **Action:** Use `psycopg2.extras.execute_values` to send a single multi-row INSERT statement for batched database operations.
+## 2025-10-25 - N+1 Query in Disassembly Cache
+**Learning:** The `cache_disassembly` function in `src/agents/disassembly_agent.py` was looping over instructions and calling `self.db.execute_query` for each one, causing a significant N+1 query performance bottleneck during batch processing.
+**Action:** When inserting multiple rows into a PostgreSQL database, use the `execute_values_query` method available in `DatabaseManager` (which internally uses `psycopg2.extras.execute_values`). This sends a single multi-row `INSERT` statement, vastly improving database interaction efficiency. Also ensure that metadata like JSON fields are explicitly serialized (e.g., using `json.dumps` and cast to `::jsonb` in the template) to prevent serialization errors.
