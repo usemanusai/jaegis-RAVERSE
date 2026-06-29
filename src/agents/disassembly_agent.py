@@ -5,8 +5,9 @@ Date: October 25, 2025
 This module provides specialized disassembly capabilities using capstone.
 """
 
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional
 import capstone
+import json
 from utils.binary_utils import BinaryAnalyzer
 from utils.database import DatabaseManager
 from utils.metrics import metrics_collector
@@ -503,26 +504,35 @@ class DisassemblyAgent:
         
         start_time = time.time()
         
-        for instr in instructions:
-            query = """
-                INSERT INTO raverse.disassembly_cache
-                (binary_id, address, instruction, opcode, operands, disassembly_text, metadata)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (binary_id, address) DO NOTHING
-            """
-            
-            self.db.execute_query(
-                query,
-                (
-                    binary_id,
-                    instr["address"],
-                    instr["full"],
-                    instr["mnemonic"],
-                    instr["op_str"],
-                    instr["full"],
-                    {"bytes": instr["bytes"], "size": instr["size"]}
-                )
+        if not instructions:
+            return
+
+        query = """
+            INSERT INTO raverse.disassembly_cache
+            (binary_id, address, instruction, opcode, operands, disassembly_text, metadata)
+            VALUES %s
+            ON CONFLICT (binary_id, address) DO NOTHING
+        """
+
+        argslist = [
+            (
+                binary_id,
+                instr["address"],
+                instr["full"],
+                instr["mnemonic"],
+                instr["op_str"],
+                instr["full"],
+                json.dumps({"bytes": instr["bytes"], "size": instr["size"]})
             )
+            for instr in instructions
+        ]
+
+        # Using execute_values_query for batched inserts to avoid N+1 query performance bottleneck
+        self.db.execute_values_query(
+            query,
+            argslist,
+            template='(%s, %s, %s, %s, %s, %s, %s::jsonb)'
+        )
         
         duration = time.time() - start_time
         metrics_collector.record_database_query('cache_disassembly', duration)
