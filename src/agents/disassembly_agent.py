@@ -7,6 +7,7 @@ This module provides specialized disassembly capabilities using capstone.
 
 from typing import List, Dict, Optional, Tuple
 import capstone
+import json
 from utils.binary_utils import BinaryAnalyzer
 from utils.database import DatabaseManager
 from utils.metrics import metrics_collector
@@ -498,31 +499,39 @@ class DisassemblyAgent:
             binary_id: Binary ID in database
             instructions: List of instructions to cache
         """
-        if not self.db:
+        if not self.db or not instructions:
             return
         
         start_time = time.time()
         
-        for instr in instructions:
-            query = """
-                INSERT INTO raverse.disassembly_cache
-                (binary_id, address, instruction, opcode, operands, disassembly_text, metadata)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (binary_id, address) DO NOTHING
-            """
-            
-            self.db.execute_query(
-                query,
-                (
-                    binary_id,
-                    instr["address"],
-                    instr["full"],
-                    instr["mnemonic"],
-                    instr["op_str"],
-                    instr["full"],
-                    {"bytes": instr["bytes"], "size": instr["size"]}
-                )
+        # ⚡ Bolt: Convert N+1 queries to a batched O(1) query insertion
+        # This prevents performance bottlenecks when caching large amounts of disassembled instructions
+        query = """
+            INSERT INTO raverse.disassembly_cache
+            (binary_id, address, instruction, opcode, operands, disassembly_text, metadata)
+            VALUES %s
+            ON CONFLICT (binary_id, address) DO NOTHING
+        """
+
+        # Format the arguments as a list of tuples
+        argslist = [
+            (
+                binary_id,
+                instr["address"],
+                instr["full"],
+                instr["mnemonic"],
+                instr["op_str"],
+                instr["full"],
+                json.dumps({"bytes": instr["bytes"], "size": instr["size"]})
             )
+            for instr in instructions
+        ]
+
+        self.db.execute_values_query(
+            query,
+            argslist,
+            template="(%s, %s, %s, %s, %s, %s, %s::jsonb)"
+        )
         
         duration = time.time() - start_time
         metrics_collector.record_database_query('cache_disassembly', duration)
