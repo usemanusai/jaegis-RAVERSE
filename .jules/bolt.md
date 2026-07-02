@@ -4,3 +4,6 @@
 ## 2025-10-25 - N+1 Query in Vector Embeddings Insert
 **Learning:** Inserting multiple embeddings via a loop with individual INSERT RETURNING statements caused an N+1 query problem, slowing down batch processing.
 **Action:** Use `psycopg2.extras.execute_values` to send a single multi-row INSERT statement for batched database operations.
+## 2025-10-25 - N+1 Query in Disassembly Agent
+**Learning:** The `cache_disassembly` function in `src/agents/disassembly_agent.py` had an N+1 query problem due to inserting single instructions iteratively using `execute_query`.
+**Action:** When implementing database insertions for lists of objects, always evaluate if a batch insertion strategy (like `psycopg2.extras.execute_values` via `DatabaseManager.execute_values_query`) can be used to prevent performance bottlenecks.

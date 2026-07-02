@@ -5,8 +5,9 @@ Date: October 25, 2025
 This module provides specialized disassembly capabilities using capstone.
 """
 
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional
 import capstone
+import json
 from utils.binary_utils import BinaryAnalyzer
 from utils.database import DatabaseManager
 from utils.metrics import metrics_collector
@@ -95,7 +96,6 @@ class DisassemblyAgent:
             Function disassembly with metadata
         """
         instructions = []
-        current_address = start_address
         offset = self.analyzer.va_to_offset(start_address)
         
         # Read larger chunk for function
@@ -500,29 +500,43 @@ class DisassemblyAgent:
         """
         if not self.db:
             return
+
+        if not instructions:
+            return
         
         start_time = time.time()
         
-        for instr in instructions:
-            query = """
-                INSERT INTO raverse.disassembly_cache
-                (binary_id, address, instruction, opcode, operands, disassembly_text, metadata)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (binary_id, address) DO NOTHING
-            """
-            
-            self.db.execute_query(
-                query,
-                (
-                    binary_id,
-                    instr["address"],
-                    instr["full"],
-                    instr["mnemonic"],
-                    instr["op_str"],
-                    instr["full"],
-                    {"bytes": instr["bytes"], "size": instr["size"]}
-                )
+        # ⚡ Bolt Optimization: Use batched insert to prevent N+1 query problem
+        # By inserting multiple instructions in a single database roundtrip,
+        # we significantly improve the performance of caching disassembly results.
+        query = """
+            INSERT INTO raverse.disassembly_cache
+            (binary_id, address, instruction, opcode, operands, disassembly_text, metadata)
+            VALUES %s
+            ON CONFLICT (binary_id, address) DO NOTHING
+        """
+
+        values = [
+            (
+                binary_id,
+                instr["address"],
+                instr["full"],
+                instr["mnemonic"],
+                instr["op_str"],
+                instr["full"],
+                json.dumps({
+                    "bytes": instr["bytes"].hex() if isinstance(instr["bytes"], (bytes, bytearray)) else instr["bytes"],
+                    "size": instr["size"]
+                })
             )
+            for instr in instructions
+        ]
+
+        self.db.execute_values_query(
+            query,
+            values,
+            template="(%s, %s, %s, %s, %s, %s, %s::jsonb)"
+        )
         
         duration = time.time() - start_time
         metrics_collector.record_database_query('cache_disassembly', duration)
