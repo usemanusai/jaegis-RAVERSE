@@ -5,7 +5,8 @@ Date: October 25, 2025
 This module provides specialized disassembly capabilities using capstone.
 """
 
-from typing import List, Dict, Optional, Tuple
+import json
+from typing import List, Dict, Optional
 import capstone
 from utils.binary_utils import BinaryAnalyzer
 from utils.database import DatabaseManager
@@ -95,7 +96,6 @@ class DisassemblyAgent:
             Function disassembly with metadata
         """
         instructions = []
-        current_address = start_address
         offset = self.analyzer.va_to_offset(start_address)
         
         # Read larger chunk for function
@@ -498,31 +498,43 @@ class DisassemblyAgent:
             binary_id: Binary ID in database
             instructions: List of instructions to cache
         """
-        if not self.db:
+        if not self.db or not instructions:
             return
         
         start_time = time.time()
         
+        # Optimization: Use execute_values_query for batch insert instead of looping execute_query
+        # This resolves the N+1 query problem, significantly improving performance for caching
+        # large numbers of disassembled instructions.
+        query = """
+            INSERT INTO raverse.disassembly_cache
+            (binary_id, address, instruction, opcode, operands, disassembly_text, metadata)
+            VALUES %s
+            ON CONFLICT (binary_id, address) DO NOTHING
+        """
+
+        data = []
         for instr in instructions:
-            query = """
-                INSERT INTO raverse.disassembly_cache
-                (binary_id, address, instruction, opcode, operands, disassembly_text, metadata)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (binary_id, address) DO NOTHING
-            """
+            metadata = {"bytes": instr["bytes"], "size": instr["size"]}
+            # Explicitly serialize bytearray to hex strings to avoid TypeError during JSON serialization
+            if isinstance(metadata["bytes"], (bytearray, bytes)):
+                metadata["bytes"] = metadata["bytes"].hex()
+
+            data.append((
+                binary_id,
+                instr["address"],
+                instr["full"],
+                instr["mnemonic"],
+                instr["op_str"],
+                instr["full"],
+                json.dumps(metadata)
+            ))
             
-            self.db.execute_query(
-                query,
-                (
-                    binary_id,
-                    instr["address"],
-                    instr["full"],
-                    instr["mnemonic"],
-                    instr["op_str"],
-                    instr["full"],
-                    {"bytes": instr["bytes"], "size": instr["size"]}
-                )
-            )
+        self.db.execute_values_query(
+            query,
+            data,
+            template='(%s, %s, %s, %s, %s, %s, %s::jsonb)'
+        )
         
         duration = time.time() - start_time
         metrics_collector.record_database_query('cache_disassembly', duration)
